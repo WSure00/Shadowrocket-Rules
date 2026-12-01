@@ -134,6 +134,36 @@ class TestCriticalContent(unittest.TestCase):
         for region in ("🇭🇰 香港节点", "🇨🇳 台湾节点", "🇯🇵 日本节点", "🇺🇸 美国节点", "🌐 其他节点"):
             self.assertNotIn(region, line)
 
+    def _line(self, name):
+        return next(l for l in self.out.splitlines() if l.startswith(name + " ="))
+
+    def test_chatgpt_group_follows_us_group(self):
+        """ChatGPT 组除了组名和 policy-regex-filter，其余属性和美国组逐字一致。"""
+        strip = lambda l: l.partition("=")[2].split("policy-regex-filter=")[0]  # noqa: E731
+        self.assertEqual(
+            strip(self._line(overlay.CHATGPT_GROUP)), strip(self._line(overlay.US_GROUP))
+        )
+
+    def test_chatgpt_group_excludes_hk(self):
+        import re as _re
+        regex = self._line(overlay.CHATGPT_GROUP).split("policy-regex-filter=", 1)[1]
+        for name in ("🇭🇰 香港 01", "HK-IEPL", "沪港专线", "Hong Kong 02", "🇲🇴 澳门 01", "MO-Macau", "剩余流量：10G"):
+            with self.subTest(name=name):
+                self.assertIsNone(_re.search(regex, name))
+        for name in ("🇺🇸 美国 01", "🇯🇵 东京", "🇸🇬 新加坡", "🇹🇼 台湾"):
+            with self.subTest(name=name):
+                self.assertIsNotNone(_re.search(regex, name))
+
+    def test_ai_group_defaults_to_chatgpt(self):
+        line = self._line(overlay.AI_GROUP)
+        self.assertTrue(line.startswith(f"{overlay.AI_GROUP} = select,{overlay.CHATGPT_GROUP},"))
+        self.assertTrue(line.endswith(f",policy-select-name={overlay.CHATGPT_GROUP}"))
+        self.assertIn(overlay.US_GROUP, line)  # 美国组仍可手动选
+
+    def test_chatgpt_group_not_in_main_select(self):
+        """它不是地区组，不该混进 🚀 节点选择（也是幂等性的前提）。"""
+        self.assertNotIn(overlay.CHATGPT_GROUP, self._line("🚀 节点选择"))
+
     def test_url_test_tuning_applied_everywhere(self):
         for line in self.out.splitlines():
             if "= url-test," in line:

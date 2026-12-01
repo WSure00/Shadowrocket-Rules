@@ -31,6 +31,18 @@ https://raw.githubusercontent.com/WSure00/Shadowrocket-Rules/refs/heads/main/Sha
 `🌍 非中国` 和 `🐟 漏网之鱼` 的默认项也从 `PROXY` 改成 `🚀 节点选择`，
 让它们跟着主策略走，不用分别设置。
 
+## AI 服务专用组：💬 ChatGPT 节点
+
+OpenAI 不对香港/澳门提供服务，港澳节点访问 ChatGPT 会被拒。新增一个排除港澳的 url-test 组：
+
+| 策略组 | 类型 | 说明 |
+|--------|------|------|
+| `💬 ChatGPT 节点` | url-test | 全部节点中排除香港、澳门（及剩余流量/官网等信息节点）后自动测速选优 |
+| `🤖 AI 服务` | select | 默认项改为 `💬 ChatGPT 节点`（上游是 `🇺🇸 美国节点`），美国组仍可手动切换 |
+
+测速属性（`url`/`interval`/`tolerance`/`timeout`）不单独配置，每次生成时**照抄 `🇺🇸 美国节点`**，
+只替换组名和 `policy-regex-filter`。
+
 ## 其他改动
 
 | 项 | 上游 | 本 fork | 为什么 |

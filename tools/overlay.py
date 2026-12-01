@@ -73,6 +73,19 @@ AUTO_GROUP_LINE = (
     "interval=120,timeout=1,"
     "policy-regex-filter=^(?!.*(直连|剩余|流量|官网|试用|到期|备用|测试|体验|重置|过期)).*$"
 )
+# 💬 ChatGPT 节点：AI 服务专用，排除香港/澳门（OpenAI 不对港澳提供服务，节点会被拒）。
+# 测速相关属性（类型/url/interval/tolerance/timeout）不在这里写死，而是每次
+# 从 🇺🇸 美国节点 那行抄过来，只换组名和 policy-regex-filter —— 美国组以后
+# 怎么调，这个组就跟着怎么调。
+# 正则同时排除机场的信息节点（剩余流量/官网之类），理由同 ♻️ 自动。
+US_GROUP = "🇺🇸 美国节点"
+CHATGPT_GROUP = "💬 ChatGPT 节点"
+CHATGPT_REGEX = (
+    "^(?!.*(🇭🇰|HK|Hong|hong|香港|深港|沪港|京港|港|🇲🇴|MO|Macau|Macao|macau|澳门|澳門|"
+    "直连|剩余|流量|官网|试用|到期|备用|测试|体验|重置|过期)).*$"
+)
+AI_GROUP = "🤖 AI 服务"
+
 SPOTIFY_GROUP = "🎧 Spotify = select,DIRECT,🚀 节点选择,🇺🇸 美国节点,policy-select-name=DIRECT"
 SPOTIFY_RULESET = (
     "RULE-SET,https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master"
@@ -229,7 +242,8 @@ def _region_groups(text: str) -> list[str]:
     names = [
         line.partition("=")[0].strip()
         for line in text[start:end].splitlines()
-        if _is_url_test(line) and line.partition("=")[0].strip() != AUTO_GROUP
+        if _is_url_test(line)
+        and line.partition("=")[0].strip() not in (AUTO_GROUP, CHATGPT_GROUP)
     ]
     if not names:
         raise AnchorMissing("[Proxy Group] 里没有地区组")
@@ -264,6 +278,66 @@ def patch_select_and_auto(text: str) -> str:
             new, "Proxy Group", r"(?m)^(🚀 节点选择\s*=.*)$",
             lambda m: m.group(1) + "\n" + auto, count=1,
         )
+    return new
+
+
+def _group_line(text: str, name: str) -> str | None:
+    start, end = _section_bounds(text, "Proxy Group")
+    m = re.search(rf"(?m)^{re.escape(name)}\s*=.*$", text[start:end])
+    return m.group(0) if m else None
+
+
+def _chatgpt_group_line(text: str) -> str:
+    """照抄 🇺🇸 美国节点 的整行，只换组名和 policy-regex-filter。"""
+    us = _group_line(text, US_GROUP)
+    if us is None or not _is_url_test(us):
+        raise AnchorMissing(f"[Proxy Group] 里没有 url-test 类型的 {US_GROUP}")
+    m = re.match(rf"^{re.escape(US_GROUP)}\s*=\s*(.*?)policy-regex-filter=.*$", us)
+    if not m:
+        raise AnchorMissing(f"{US_GROUP} 没有以 policy-regex-filter 结尾，{CHATGPT_GROUP} 无法照抄")
+    return f"{CHATGPT_GROUP} = {m.group(1)}policy-regex-filter={CHATGPT_REGEX}"
+
+
+def patch_chatgpt_group(text: str) -> str:
+    """新增 💬 ChatGPT 节点（非香港 url-test），已存在则按美国组刷新。
+
+    必须在 patch_url_test_tuning 之后跑，抄到的才是调过参数的美国组。
+    """
+    line = _chatgpt_group_line(text)
+    if _group_line(text, CHATGPT_GROUP) is not None:
+        new, _ = _sub_in_section(
+            text, "Proxy Group", rf"(?m)^{re.escape(CHATGPT_GROUP)}\s*=.*$",
+            lambda _: line, count=1,
+        )
+        return new
+    # 插在最后一个地区组后面，和地区组排在一起
+    last = _region_groups(text)[-1]
+    new, n = _sub_in_section(
+        text, "Proxy Group", rf"(?m)^({re.escape(last)}\s*=.*)$",
+        lambda m: m.group(1) + "\n" + line, count=1,
+    )
+    if not n:
+        raise AnchorMissing(f"[Proxy Group] 里找不到 {last}，{CHATGPT_GROUP} 没有落点")
+    return new
+
+
+def patch_ai_group(text: str) -> str:
+    """🤖 AI 服务 默认走 💬 ChatGPT 节点，并把它放在选项第一位。其余选项原样保留。"""
+    def repl(m: re.Match) -> str:
+        opts = [
+            t for t in m.group(1).split(",")
+            if t.strip() != CHATGPT_GROUP and not t.strip().startswith("policy-select-name=")
+        ]
+        return (
+            f"{AI_GROUP} = select,{CHATGPT_GROUP}," + ",".join(opts)
+            + f",policy-select-name={CHATGPT_GROUP}"
+        )
+
+    new, n = _sub_in_section(
+        text, "Proxy Group", rf"(?m)^{re.escape(AI_GROUP)}\s*=\s*select,(.*)$", repl, count=1
+    )
+    if not n:
+        raise AnchorMissing(f"[Proxy Group] 里没有 select 类型的 {AI_GROUP}")
     return new
 
 
@@ -392,6 +466,8 @@ PATCHES = (
     patch_taiwan_name,
     patch_url_test_tuning,
     patch_select_and_auto,
+    patch_chatgpt_group,
+    patch_ai_group,
     patch_spotify_group,
     patch_fallback_policy,
     patch_direct_ruleset,
@@ -433,6 +509,14 @@ def verify(text: str) -> None:
             raise AnchorMissing(f"产物缺少 {name} 的 RULE-SET")
     if "🇹🇼 台湾节点" in text:
         raise AnchorMissing("产物里还有旧组名 🇹🇼 台湾节点")
+
+    # 💬 ChatGPT 节点：存在、非香港、测速参数与美国组一致；AI 服务默认走它。
+    gpt = _group_line(text, CHATGPT_GROUP)
+    if gpt is None or gpt != _chatgpt_group_line(text):
+        raise AnchorMissing(f"{CHATGPT_GROUP} 缺失或与 {US_GROUP} 的属性不一致")
+    ai = _group_line(text, AI_GROUP) or ""
+    if not ai.endswith(f",policy-select-name={CHATGPT_GROUP}"):
+        raise AnchorMissing(f"{AI_GROUP} 的默认项不是 {CHATGPT_GROUP}")
 
     # LinuxDo.list 的存在性 + 顺序。顺序错了规则就不起作用，且是静默的，必须查。
     if LINUXDO_RULESET not in text:
